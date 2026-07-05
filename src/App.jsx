@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react"
 import "./App.css"
 
-const ANTHROPIC_API_KEY = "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"
+const ANTHROPIC_API_KEY = import.meta.env.VITE_ANTHROPIC_API_KEY
+console.log("API KEY:", import.meta.env.VITE_ANTHROPIC_API_KEY)
 
 const toTitleCase = (str) =>
   str.replace(/\w\S*/g, txt => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase())
