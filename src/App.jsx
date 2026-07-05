@@ -1,0 +1,694 @@
+import { useState, useRef, useEffect } from "react"
+import "./App.css"
+
+const ANTHROPIC_API_KEY = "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"
+
+const toTitleCase = (str) =>
+  str.replace(/\w\S*/g, txt => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase())
+
+const today = () => new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+
+const loadFromStorage = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback }
+  catch { return fallback }
+}
+
+const toTotalSeconds = (minutes, seconds) => {
+  const m = Number(minutes) || 0
+  const s = Number(seconds) || 0
+  return m * 60 + s
+}
+
+const formatSeconds = (totalSecs) => {
+  if (!totalSecs && totalSecs !== 0) return ""
+  const m = Math.floor(totalSecs / 60)
+  const s = totalSecs % 60
+  if (m > 0 && s > 0) return `${m} min ${s} sec`
+  if (m > 0) return `${m} min`
+  return `${s} sec`
+}
+
+const formatSecondsDiff = (diffSecs) => {
+  const abs = Math.abs(diffSecs)
+  const m = Math.floor(abs / 60)
+  const s = abs % 60
+  if (m > 0 && s > 0) return `${m} min ${s} sec`
+  if (m > 0) return `${m} min`
+  return `${s} sec`
+}
+
+const RECENT_SHOWN = 3
+
+export default function App() {
+  const [tab, setTab] = useState("today")
+  const [entries, setEntries] = useState(() => loadFromStorage("wt_entries", []))
+  const [sessions, setSessions] = useState(() => loadFromStorage("wt_sessions", []))
+  const [exerciseHistory, setExerciseHistory] = useState(() => loadFromStorage("wt_exercises", []))
+  const [listening, setListening] = useState(false)
+  const [transcript, setTranscript] = useState("")
+  const [transcriptFading, setTranscriptFading] = useState(false)
+  const [status, setStatus] = useState("Tap the mic and speak your set")
+  const [editingId, setEditingId] = useState(null)
+  const [editForm, setEditForm] = useState({})
+  const [showManualAdd, setShowManualAdd] = useState(false)
+  const [showSuggestions, setShowSuggestions] = useState(false)
+  const [showFinishModal, setShowFinishModal] = useState(false)
+  const [sessionName, setSessionName] = useState("")
+  const [expandedSession, setExpandedSession] = useState(null)
+  const [showOldSessions, setShowOldSessions] = useState(false)
+  const [selectedExercise, setSelectedExercise] = useState(null)
+  const [showOldProgress, setShowOldProgress] = useState(false)
+  const [manualForm, setManualForm] = useState({
+    type: "strength", exercise: "", set: "", reps: "", weight: "", unit: "lbs",
+    durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles"
+  })
+  const recognitionRef = useRef(null)
+  const transcriptRef = useRef("")
+
+  useEffect(() => { localStorage.setItem("wt_entries", JSON.stringify(entries)) }, [entries])
+  useEffect(() => { localStorage.setItem("wt_sessions", JSON.stringify(sessions)) }, [sessions])
+  useEffect(() => { localStorage.setItem("wt_exercises", JSON.stringify(exerciseHistory)) }, [exerciseHistory])
+
+  const normalizeExercise = (name) => toTitleCase(name.trim())
+
+  const addToHistory = (name) => {
+    const normalized = normalizeExercise(name)
+    setExerciseHistory(prev => prev.includes(normalized) ? prev : [normalized, ...prev])
+  }
+
+  const parseWithClaude = async (text) => {
+    setStatus("Parsing...")
+    try {
+      const response = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": ANTHROPIC_API_KEY,
+          "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true"
+        },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-6",
+          max_tokens: 1000,
+          messages: [{
+            role: "user",
+            content: `Extract workout data from this voice input. Determine the workout type and return ONLY a raw JSON object with no markdown, no backticks, no explanation.
+
+If it is a weighted or bodyweight exercise (bench press, pushups, pullups, squats, etc):
+{ "type": "strength", "exercise": string, "set": number, "reps": number, "weight": number, "unit": "lbs" or "kg" }
+
+If it is a cardio exercise (treadmill, bike, cycling, rowing, etc):
+{ "type": "cardio", "exercise": string, "durationSeconds": number (total seconds), "distance": number or null, "distanceUnit": "miles" or "km" or null }
+
+If it is a timed exercise (plank, wall sit, dead hang, etc):
+{ "type": "timed", "exercise": string, "durationSeconds": number (total seconds) }
+
+Voice input: "${text}"`
+          }]
+        })
+      })
+      const data = await response.json()
+      const raw = data.content[0].text
+      const clean = raw.replace(/```json|```/g, "").trim()
+      const parsed = JSON.parse(clean)
+      const entry = {
+        ...parsed,
+        exercise: normalizeExercise(parsed.exercise),
+        date: today(),
+        id: Date.now()
+      }
+      addToHistory(entry.exercise)
+      setEntries(prev => [...prev, entry])
+      setStatus("Tap the mic and speak your set")
+    } catch {
+      setStatus("Could not parse. Try again.")
+    }
+  }
+
+  const startListening = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) { setStatus("Use Chrome for voice input."); return }
+    transcriptRef.current = ""
+    setTranscript("")
+    const recognition = new SpeechRecognition()
+    recognitionRef.current = recognition
+    recognition.lang = "en-US"
+    recognition.interimResults = false
+    recognition.continuous = true
+    recognition.onstart = () => { setListening(true); setStatus("Listening — tap Stop when done") }
+    recognition.onresult = (e) => {
+      const text = Array.from(e.results).map(r => r[0].transcript).join(" ")
+      transcriptRef.current = text
+      setTranscript(text)
+    }
+    recognition.onerror = () => { setListening(false); setStatus("Mic error. Try again.") }
+    recognition.start()
+  }
+
+  const stopListening = () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.onend = () => {
+        setListening(false)
+        const finalTranscript = transcriptRef.current
+        if (finalTranscript?.trim()) {
+          parseWithClaude(finalTranscript)
+          setTimeout(() => setTranscriptFading(true), 4200)
+          setTimeout(() => { setTranscript(""); setTranscriptFading(false) }, 5000)
+        } else {
+          setStatus("Tap the mic and speak your set")
+        }
+        transcriptRef.current = ""
+      }
+      recognitionRef.current.stop()
+    }
+  }
+
+  const deleteEntry = (id) => setEntries(prev => prev.filter(e => e.id !== id))
+
+  const startEdit = (entry) => {
+    const mins = entry.durationSeconds != null ? Math.floor(entry.durationSeconds / 60) : ""
+    const secs = entry.durationSeconds != null ? entry.durationSeconds % 60 : ""
+    setEditingId(entry.id)
+    setEditForm({ ...entry, durationMinutes: mins, durationSeconds: secs })
+  }
+
+  const saveEdit = () => {
+    const updated = { ...editForm }
+    if (editForm.type === "cardio" || editForm.type === "timed") {
+      updated.durationSeconds = toTotalSeconds(editForm.durationMinutes, editForm.durationSeconds)
+    }
+    setEntries(prev => prev.map(e => e.id === editingId ? { ...updated, id: editingId } : e))
+    setEditingId(null); setEditForm({})
+  }
+
+  const cancelEdit = () => { setEditingId(null); setEditForm({}) }
+
+  const openManualAdd = (prefillExercise = "", prefillType = "strength") => {
+    setManualForm({
+      type: prefillType, exercise: prefillExercise, set: "", reps: "", weight: "",
+      unit: "lbs", durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles"
+    })
+    setShowManualAdd(true)
+    setShowSuggestions(false)
+  }
+
+  const handleManualAdd = () => {
+    if (!manualForm.exercise.trim()) return
+    const normalized = normalizeExercise(manualForm.exercise)
+    const entry = {
+      ...manualForm,
+      exercise: normalized,
+      set: manualForm.set ? Number(manualForm.set) : undefined,
+      reps: manualForm.reps ? Number(manualForm.reps) : undefined,
+      weight: manualForm.weight ? Number(manualForm.weight) : 0,
+      durationSeconds: toTotalSeconds(manualForm.durationMinutes, manualForm.durationSeconds),
+      distance: manualForm.distance ? Number(manualForm.distance) : null,
+      date: today(),
+      id: Date.now()
+    }
+    addToHistory(normalized)
+    setEntries(prev => [...prev, entry])
+    setManualForm({
+      type: "strength", exercise: "", set: "", reps: "", weight: "", unit: "lbs",
+      durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles"
+    })
+    setShowManualAdd(false)
+  }
+
+  const finishSession = () => {
+    if (!sessionName.trim() || entries.length === 0) return
+    const session = { id: Date.now(), name: sessionName.trim(), date: today(), entries: [...entries] }
+    setSessions(prev => [session, ...prev])
+    setEntries([])
+    setSessionName("")
+    setShowFinishModal(false)
+    setTab("history")
+  }
+
+  const filteredSuggestions = exerciseHistory.filter(e =>
+    e.toLowerCase().includes(manualForm.exercise.toLowerCase()) && manualForm.exercise.length > 0
+  )
+
+  const renderEntryDisplay = (entry) => {
+    if (entry.type === "cardio") {
+      const dur = entry.durationSeconds != null ? formatSeconds(entry.durationSeconds) : ""
+      return `${dur}${entry.distance ? ` · ${entry.distance} ${entry.distanceUnit}` : ""}`
+    }
+    if (entry.type === "timed") {
+      return entry.durationSeconds != null ? formatSeconds(entry.durationSeconds) : ""
+    }
+    return `Set ${entry.set} · ${entry.reps} reps${entry.weight > 0 ? ` · ${entry.weight} ${entry.unit}` : ""}`
+  }
+
+  const groupedEntries = entries.reduce((acc, entry) => {
+    const key = entry.exercise || "Unknown"
+    if (!acc[key]) acc[key] = []
+    acc[key].push(entry)
+    return acc
+  }, {})
+
+  const allExercises = [...new Set(sessions.flatMap(s => s.entries.map(e => e.exercise)))]
+
+  const getProgressData = (exerciseName) => {
+    return sessions
+      .filter(s => s.entries.some(e => e.exercise === exerciseName))
+      .slice(0, 10)
+      .reverse()
+      .map((session, idx, arr) => {
+        const sets = session.entries.filter(e => e.exercise === exerciseName).sort((a, b) => (a.set || 0) - (b.set || 0))
+        const prevSession = idx > 0 ? arr[idx - 1] : null
+        const prevSets = prevSession ? prevSession.entries.filter(e => e.exercise === exerciseName).sort((a, b) => (a.set || 0) - (b.set || 0)) : []
+        return { session, sets, prevSets, isFirst: idx === 0 }
+      })
+  }
+
+  const compareIndicator = (curr, prev, formatter) => {
+    if (prev === undefined || prev === null) return null
+    const diff = curr - prev
+    if (diff > 0) return <span className="indicator up">↑ {formatter ? formatter(diff) : diff}</span>
+    if (diff < 0) return <span className="indicator down">↓ {formatter ? formatter(Math.abs(diff)) : Math.abs(diff)}</span>
+    return <span className="indicator same">—</span>
+  }
+
+  const renderProgressIndicators = (set, prev) => {
+    if (set.type === "strength") {
+      return (
+        <div className="progress-indicators">
+          <div className="progress-indicator-group">
+            <span className="indicator-label">reps</span>
+            {prev ? compareIndicator(set.reps, prev.reps, null) : <span className="indicator new">first</span>}
+          </div>
+          {set.weight > 0 && (
+            <div className="progress-indicator-group">
+              <span className="indicator-label">weight</span>
+              {prev ? compareIndicator(set.weight, prev.weight, null) : <span className="indicator new">first</span>}
+            </div>
+          )}
+        </div>
+      )
+    }
+    if (set.type === "cardio") {
+      return (
+        <div className="progress-indicators">
+          <div className="progress-indicator-group">
+            <span className="indicator-label">duration</span>
+            {prev ? compareIndicator(set.durationSeconds, prev.durationSeconds, formatSecondsDiff) : <span className="indicator new">first</span>}
+          </div>
+          {set.distance != null && (
+            <div className="progress-indicator-group">
+              <span className="indicator-label">distance</span>
+              {prev ? compareIndicator(set.distance, prev.distance, null) : <span className="indicator new">first</span>}
+            </div>
+          )}
+        </div>
+      )
+    }
+    if (set.type === "timed") {
+      return (
+        <div className="progress-indicators">
+          <div className="progress-indicator-group">
+            <span className="indicator-label">duration</span>
+            {prev ? compareIndicator(set.durationSeconds, prev.durationSeconds, formatSecondsDiff) : <span className="indicator new">first</span>}
+          </div>
+        </div>
+      )
+    }
+    return null
+  }
+
+  const renderDurationInputs = (form, setForm) => (
+    <div className="form-row">
+      <span className="form-label">Duration</span>
+      <input className="form-input short" type="number" min="0"
+        value={form.durationMinutes}
+        onChange={e => setForm({ ...form, durationMinutes: e.target.value })}
+        onBlur={e => setForm({ ...form, durationMinutes: Math.max(0, Number(e.target.value)) })}
+        placeholder="0" />
+      <span style={{ color: "#555", fontSize: "12px" }}>min</span>
+      <input className="form-input short" type="number" min="0" max="59"
+        value={form.durationSeconds}
+        onChange={e => setForm({ ...form, durationSeconds: e.target.value })}
+        onBlur={e => setForm({ ...form, durationSeconds: Math.min(59, Math.max(0, Number(e.target.value))) })}
+        placeholder="0" />
+      <span style={{ color: "#555", fontSize: "12px" }}>sec</span>
+    </div>
+  )
+
+  const renderEditForm = (entry) => (
+    <div className="edit-form">
+      <div className="form-row">
+        <span className="form-label">Exercise</span>
+        <input className="form-input" value={editForm.exercise || ""} onChange={e => setEditForm({ ...editForm, exercise: e.target.value })} />
+      </div>
+      {entry.type === "strength" && <>
+        <div className="form-row">
+          <span className="form-label">Set</span>
+          <input className="form-input short" type="number" min="0" value={editForm.set || ""} onChange={e => setEditForm({ ...editForm, set: Number(e.target.value) })} onBlur={e => setEditForm({ ...editForm, set: Math.max(0, Number(e.target.value)) })} />
+        </div>
+        <div className="form-row">
+          <span className="form-label">Reps</span>
+          <input className="form-input short" type="number" min="0" value={editForm.reps || ""} onChange={e => setEditForm({ ...editForm, reps: Number(e.target.value) })} onBlur={e => setEditForm({ ...editForm, reps: Math.max(0, Number(e.target.value)) })} />
+        </div>
+        <div className="form-row">
+          <span className="form-label">Weight</span>
+          <input className="form-input short" type="number" min="0" value={editForm.weight || ""} onChange={e => setEditForm({ ...editForm, weight: Number(e.target.value) })} onBlur={e => setEditForm({ ...editForm, weight: Math.max(0, Number(e.target.value)) })} />
+          <select className="form-select" value={editForm.unit || "lbs"} onChange={e => setEditForm({ ...editForm, unit: e.target.value })}>
+            <option value="lbs">lbs</option>
+            <option value="kg">kg</option>
+          </select>
+        </div>
+      </>}
+      {(entry.type === "cardio" || entry.type === "timed") && renderDurationInputs(editForm, setEditForm)}
+      {entry.type === "cardio" && (
+        <div className="form-row">
+          <span className="form-label">Distance</span>
+          <input className="form-input short" type="number" min="0" value={editForm.distance || ""} onChange={e => setEditForm({ ...editForm, distance: Number(e.target.value) })} onBlur={e => setEditForm({ ...editForm, distance: Math.max(0, Number(e.target.value)) })} />
+          <select className="form-select" value={editForm.distanceUnit || "miles"} onChange={e => setEditForm({ ...editForm, distanceUnit: e.target.value })}>
+            <option value="miles">miles</option>
+            <option value="km">km</option>
+          </select>
+        </div>
+      )}
+      <div className="form-actions">
+        <button className="btn-primary" onClick={saveEdit}>Save</button>
+        <button className="btn-ghost" onClick={cancelEdit}>Cancel</button>
+      </div>
+    </div>
+  )
+
+  const renderManualForm = () => (
+    <div className="manual-form">
+      <h3>Add Entry</h3>
+      <div className="form-row">
+        <span className="form-label">Type</span>
+        <select className="form-select" value={manualForm.type} onChange={e => setManualForm({ ...manualForm, type: e.target.value })}>
+          <option value="strength">Strength</option>
+          <option value="cardio">Cardio</option>
+          <option value="timed">Timed</option>
+        </select>
+      </div>
+      <div className="form-row">
+        <span className="form-label">Exercise</span>
+        <div className="input-wrapper">
+          <input className="form-input" value={manualForm.exercise}
+            onChange={e => { setManualForm({ ...manualForm, exercise: e.target.value }); setShowSuggestions(true) }}
+            onFocus={() => setShowSuggestions(true)}
+            onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+            placeholder="e.g. Bench Press" />
+          {showSuggestions && filteredSuggestions.length > 0 && (
+            <div className="suggestions-list">
+              {filteredSuggestions.map(s => (
+                <div key={s} className="suggestion-item" onMouseDown={() => { setManualForm({ ...manualForm, exercise: s }); setShowSuggestions(false) }}>{s}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      {manualForm.type === "strength" && <>
+        <div className="form-row">
+          <span className="form-label">Set</span>
+          <input className="form-input short" type="number" min="0" value={manualForm.set} onChange={e => setManualForm({ ...manualForm, set: e.target.value })} onBlur={e => setManualForm({ ...manualForm, set: Math.max(0, Number(e.target.value)) })} />
+        </div>
+        <div className="form-row">
+          <span className="form-label">Reps</span>
+          <input className="form-input short" type="number" min="0" value={manualForm.reps} onChange={e => setManualForm({ ...manualForm, reps: e.target.value })} onBlur={e => setManualForm({ ...manualForm, reps: Math.max(0, Number(e.target.value)) })} />
+        </div>
+        <div className="form-row">
+          <span className="form-label">Weight</span>
+          <input className="form-input short" type="number" min="0" value={manualForm.weight} onChange={e => setManualForm({ ...manualForm, weight: e.target.value })} onBlur={e => setManualForm({ ...manualForm, weight: Math.max(0, Number(e.target.value)) })} />
+          <select className="form-select" value={manualForm.unit} onChange={e => setManualForm({ ...manualForm, unit: e.target.value })}>
+            <option value="lbs">lbs</option>
+            <option value="kg">kg</option>
+          </select>
+        </div>
+      </>}
+      {(manualForm.type === "cardio" || manualForm.type === "timed") && renderDurationInputs(manualForm, setManualForm)}
+      {manualForm.type === "cardio" && (
+        <div className="form-row">
+          <span className="form-label">Distance</span>
+          <input className="form-input short" type="number" min="0" value={manualForm.distance} onChange={e => setManualForm({ ...manualForm, distance: e.target.value })} onBlur={e => setManualForm({ ...manualForm, distance: Math.max(0, Number(e.target.value)) })} />
+          <select className="form-select" value={manualForm.distanceUnit} onChange={e => setManualForm({ ...manualForm, distanceUnit: e.target.value })}>
+            <option value="miles">miles</option>
+            <option value="km">km</option>
+          </select>
+        </div>
+      )}
+      <div className="form-actions">
+        <button className="btn-primary" onClick={handleManualAdd}>Add Entry</button>
+        <button className="btn-ghost" onClick={() => setShowManualAdd(false)}>Cancel</button>
+      </div>
+    </div>
+  )
+
+  const renderSessionCard = (session) => (
+    <div className="session-card" key={session.id} onClick={() => setExpandedSession(expandedSession === session.id ? null : session.id)}>
+      <div className="session-card-header">
+        <div className="session-card-left">
+          <div className="session-name">{session.name}</div>
+          <div className="session-date">{session.date}</div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div className="session-meta">{session.entries.length} sets</div>
+          <div className={`session-expand-icon ${expandedSession === session.id ? "open" : ""}`}>▼</div>
+        </div>
+      </div>
+      {expandedSession === session.id && (
+        <div className="session-detail">
+          {Object.entries(
+            session.entries.reduce((acc, e) => {
+              if (!acc[e.exercise]) acc[e.exercise] = []
+              acc[e.exercise].push(e)
+              return acc
+            }, {})
+          ).map(([exName, exSets]) => (
+            <div className="session-exercise-row" key={exName}>
+              <div className="session-exercise-name">{exName}</div>
+              {[...exSets].sort((a, b) => (a.set || 0) - (b.set || 0)).map(s => (
+                <div className="session-set-line" key={s.id}>{renderEntryDisplay(s)}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
+  const recentSessions = sessions.slice(0, RECENT_SHOWN)
+  const olderSessions = sessions.slice(RECENT_SHOWN)
+
+  const progressData = selectedExercise ? getProgressData(selectedExercise) : []
+  const recentProgress = progressData.slice(-RECENT_SHOWN)
+  const olderProgress = progressData.slice(0, progressData.length - RECENT_SHOWN)
+
+  return (
+    <div className="app">
+
+      {/* ── TODAY ── */}
+      {tab === "today" && (
+        <div className="page" key="today">
+          <div className="page-title">Today</div>
+          <div className="page-subtitle">{today()}</div>
+          <div className="controls">
+            <button className={`mic-btn ${listening ? "listening" : ""}`} onClick={listening ? stopListening : startListening}>
+              {listening ? "⏹ Stop" : "🎤 Log Set"}
+            </button>
+            <button className="manual-btn" disabled={listening} onClick={() => { if (!listening) { showManualAdd ? setShowManualAdd(false) : openManualAdd() } }}>
+              ✏️ Add Manually
+            </button>
+          </div>
+          <div className="status-text">{status}</div>
+          {transcript && <div className={`transcript-text ${transcriptFading ? "transcript-fade" : ""}`}>"{transcript}"</div>}
+          {showManualAdd && renderManualForm()}
+
+          <hr className="section-label-divider" />
+          <div className="section-label">Current Exercise</div>
+          {Object.keys(groupedEntries).length === 0
+            ? <div className="empty-state"><div className="empty-state-icon">🎤</div>Log your first set to get started</div>
+            : Object.entries(groupedEntries).map(([exercise, sets]) => (
+                <div className="exercise-card" key={exercise}>
+                  <div className="exercise-card-header">
+                    <div className="exercise-card-title">{exercise}</div>
+                    <button className="add-set-btn" onClick={() => openManualAdd(exercise, sets[0]?.type || "strength")}>+ Add Set</button>
+                  </div>
+                  <div className="exercise-card-sets">
+                    {[...sets].sort((a, b) => (a.set || 0) - (b.set || 0)).map(entry => (
+                      <div className="set-row" key={entry.id}>
+                        {editingId === entry.id ? renderEditForm(entry) : <>
+                          <div>
+                            <div className="set-detail">{renderEntryDisplay(entry)}</div>
+                          </div>
+                          <div className="entry-actions">
+                            <button className="action-btn" onClick={() => startEdit(entry)}>Edit</button>
+                            <button className="action-btn delete" onClick={() => deleteEntry(entry.id)}>Delete</button>
+                          </div>
+                        </>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+          }
+          <button className="btn-finish" disabled={entries.length === 0} onClick={() => setShowFinishModal(true)}>
+            Finish Workout
+          </button>
+        </div>
+      )}
+
+      {/* ── LOG ── */}
+      {tab === "log" && (
+        <div className="page" key="log">
+          <div className="page-title">Session Log</div>
+          <div className="page-subtitle">Everything logged today</div>
+          {entries.length === 0
+            ? <div className="empty-state"><div className="empty-state-icon">📝</div>Nothing logged yet today</div>
+            : <div className="entry-list">
+                {entries.map(entry => (
+                  <div className="entry-row" key={entry.id}>
+                    {editingId === entry.id ? renderEditForm(entry) : <>
+                      <div className="entry-main">
+                        <div className="entry-exercise">{entry.exercise}</div>
+                        <div className="entry-detail">{renderEntryDisplay(entry)}</div>
+                      </div>
+                      <div className="entry-actions">
+                        <button className="action-btn" onClick={() => startEdit(entry)}>Edit</button>
+                        <button className="action-btn delete" onClick={() => deleteEntry(entry.id)}>Delete</button>
+                      </div>
+                    </>}
+                  </div>
+                ))}
+              </div>
+          }
+        </div>
+      )}
+
+      {/* ── HISTORY ── */}
+      {tab === "history" && (
+        <div className="page" key="history">
+          <div className="page-title">History</div>
+          <div className="page-subtitle">Your past sessions</div>
+          {sessions.length === 0
+            ? <div className="empty-state"><div className="empty-state-icon">📋</div>No sessions saved yet.<br />Finish a workout to see it here.</div>
+            : <div style={{ width: "100%" }}>
+                {recentSessions.map(renderSessionCard)}
+                {olderSessions.length > 0 && (
+                  <>
+                    <button className="collapse-toggle" onClick={() => setShowOldSessions(p => !p)}>
+                      {showOldSessions ? "▲ Hide older sessions" : `▼ Show ${olderSessions.length} older session${olderSessions.length > 1 ? "s" : ""}`}
+                    </button>
+                    {showOldSessions && (
+                      <div className="collapse-section">
+                        {olderSessions.map(renderSessionCard)}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+          }
+        </div>
+      )}
+
+      {/* ── PROGRESS ── */}
+      {tab === "progress" && (
+        <div className="page" key="progress">
+          <div className="page-title">Progress</div>
+          <div className="page-subtitle">Track improvement over time</div>
+          {allExercises.length === 0
+            ? <div className="empty-state"><div className="empty-state-icon">📈</div>Complete a few sessions<br />to see your progress here.</div>
+            : <>
+                <div className="section-label">Pick an exercise</div>
+                <div style={{ display: "flex", justifyContent: "center", marginBottom: "20px" }}>
+                  <select
+                    className="form-select"
+                    value={selectedExercise || ""}
+                    onChange={e => { setSelectedExercise(e.target.value || null); setShowOldProgress(false) }}
+                    style={{ width: "100%", padding: "10px 12px", fontSize: "14px" }}
+                  >
+                    <option value="">Select an exercise...</option>
+                    {allExercises.map(ex => (
+                      <option key={ex} value={ex}>{ex}</option>
+                    ))}
+                  </select>
+                </div>
+                {selectedExercise && <>
+                  {olderProgress.length > 0 && (
+                    <>
+                      <button className="collapse-toggle" onClick={() => setShowOldProgress(p => !p)}>
+                        {showOldProgress ? "▲ Hide older sessions" : `▼ Show ${olderProgress.length} older session${olderProgress.length > 1 ? "s" : ""}`}
+                      </button>
+                      {showOldProgress && (
+                        <div className="collapse-section">
+                          {olderProgress.map(({ session, sets, prevSets, isFirst }) => (
+                            <div className="progress-session" key={session.id}>
+                              <div className="progress-session-title">{session.name} · {session.date}</div>
+                              {sets.map((set, setIdx) => {
+                                const prev = isFirst ? null : prevSets[setIdx]
+                                return (
+                                  <div className="progress-set-row" key={set.id} style={{ animationDelay: `${setIdx * 0.05}s` }}>
+                                    <div className="progress-set-label">{renderEntryDisplay(set)}</div>
+                                    {renderProgressIndicators(set, prev)}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {recentProgress.map(({ session, sets, prevSets, isFirst }) => (
+                    <div className="progress-session" key={session.id}>
+                      <div className="progress-session-title">{session.name} · {session.date}</div>
+                      {sets.map((set, setIdx) => {
+                        const prev = isFirst ? null : prevSets[setIdx]
+                        return (
+                          <div className="progress-set-row" key={set.id} style={{ animationDelay: `${setIdx * 0.05}s` }}>
+                            <div className="progress-set-label">{renderEntryDisplay(set)}</div>
+                            {renderProgressIndicators(set, prev)}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ))}
+                </>}
+              </>
+          }
+        </div>
+      )}
+
+      {/* ── FINISH MODAL ── */}
+      {showFinishModal && (
+        <div className="modal-overlay" onClick={(e) => { if (e.target.className === "modal-overlay") setShowFinishModal(false) }}>
+          <div className="modal">
+            <h3>Save Session</h3>
+            <p>Give today's workout a name</p>
+            <div className="form-row">
+              <input className="form-input" value={sessionName} onChange={e => setSessionName(e.target.value)}
+                placeholder="e.g. Push Day, Leg Day..." autoFocus
+                onKeyDown={e => { if (e.key === "Enter") finishSession() }} />
+            </div>
+            <div className="modal-actions">
+              <button className="btn-primary" onClick={finishSession} disabled={!sessionName.trim()}>Save & Finish</button>
+              <button className="btn-ghost" onClick={() => setShowFinishModal(false)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── BOTTOM NAV ── */}
+      <nav className="bottom-nav">
+        <button className={`nav-btn ${tab === "today" ? "active" : ""}`} onClick={() => setTab("today")}>
+          <span className="nav-icon">💪</span>Today
+        </button>
+        <button className={`nav-btn ${tab === "log" ? "active" : ""}`} onClick={() => setTab("log")}>
+          <span className="nav-icon">📝</span>Log
+        </button>
+        <button className={`nav-btn ${tab === "history" ? "active" : ""}`} onClick={() => setTab("history")}>
+          <span className="nav-icon">📋</span>History
+        </button>
+        <button className={`nav-btn ${tab === "progress" ? "active" : ""}`} onClick={() => setTab("progress")}>
+          <span className="nav-icon">📈</span>Progress
+        </button>
+      </nav>
+    </div>
+  )
+}
