@@ -2,7 +2,6 @@ import { useState, useRef, useEffect } from "react"
 import "./App.css"
 
 const ANTHROPIC_API_KEY = import.meta.env.VITE_ANTHROPIC_API_KEY
-console.log("API KEY:", import.meta.env.VITE_ANTHROPIC_API_KEY)
 
 const toTitleCase = (str) =>
   str.replace(/\w\S*/g, txt => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase())
@@ -40,6 +39,62 @@ const formatSecondsDiff = (diffSecs) => {
 
 const RECENT_SHOWN = 3
 
+const PREMADE_THEMES = [
+  { id: "coffee", name: "Coffee", bg: "#443C3D", surface: "#B59B79", accent: "#E2D8CC" },
+  { id: "glacier", name: "Glacier", bg: "#2A313D", surface: "#E9EDF0", accent: "#81D8D0" },
+  { id: "dragon", name: "Dragon", bg: "#312520", surface: "#FFF2DF", accent: "#AE322A" },
+]
+
+const DEFAULT_DARK = { id: "dark", name: "Dark", bg: "#0f0f0f", surface: "#1a1a1a", accent: "#3b82f6" }
+
+const applyTheme = (theme) => {
+  const root = document.documentElement
+  root.style.setProperty("--bg", theme.bg)
+  root.style.setProperty("--surface", theme.surface)
+  root.style.setProperty("--accent", theme.accent)
+
+  const isDarkBg = isColorDark(theme.bg)
+  const isDarkSurface = isColorDark(theme.surface)
+
+  root.style.setProperty("--border", isDarkBg ? lighten(theme.bg, 20) : darken(theme.bg, 12))
+  root.style.setProperty("--text-primary", isDarkBg ? "#f0f0f0" : "#1a1a1a")
+  root.style.setProperty("--text-secondary", isDarkBg ? "#aaaaaa" : "#444444")
+  root.style.setProperty("--text-muted", isDarkBg ? "#666666" : "#888888")
+  root.style.setProperty("--text-on-surface", isDarkSurface ? "#f0f0f0" : "#1a1a1a")
+  root.style.setProperty("--text-on-surface-secondary", isDarkSurface ? "#aaaaaa" : "#555555")
+  root.style.setProperty("--accent-hover", darken(theme.accent, 10))
+  root.style.setProperty("--success", "#22c55e")
+  root.style.setProperty("--danger", "#ef4444")
+}
+
+const hexToRgb = (hex) => {
+  const r = parseInt(hex.slice(1, 3), 16)
+  const g = parseInt(hex.slice(3, 5), 16)
+  const b = parseInt(hex.slice(5, 7), 16)
+  return { r, g, b }
+}
+
+const isColorDark = (hex) => {
+  const { r, g, b } = hexToRgb(hex)
+  return (r * 299 + g * 587 + b * 114) / 1000 < 128
+}
+
+const lighten = (hex, amount) => {
+  const { r, g, b } = hexToRgb(hex)
+  return `#${[r, g, b].map(c => Math.min(255, c + amount).toString(16).padStart(2, "0")).join("")}`
+}
+
+const darken = (hex, amount) => {
+  const { r, g, b } = hexToRgb(hex)
+  return `#${[r, g, b].map(c => Math.max(0, c - amount).toString(16).padStart(2, "0")).join("")}`
+}
+
+const DEFAULT_CUSTOM_THEMES = [
+  { id: "custom1", name: "Custom 1", bg: "#0f0f0f", surface: "#1a1a1a", accent: "#3b82f6" },
+  { id: "custom2", name: "Custom 2", bg: "#0f0f0f", surface: "#1a1a1a", accent: "#3b82f6" },
+  { id: "custom3", name: "Custom 3", bg: "#0f0f0f", surface: "#1a1a1a", accent: "#3b82f6" },
+]
+
 export default function App() {
   const [tab, setTab] = useState("today")
   const [entries, setEntries] = useState(() => loadFromStorage("wt_entries", []))
@@ -59,6 +114,9 @@ export default function App() {
   const [showOldSessions, setShowOldSessions] = useState(false)
   const [selectedExercise, setSelectedExercise] = useState(null)
   const [showOldProgress, setShowOldProgress] = useState(false)
+  const [showDrawer, setShowDrawer] = useState(false)
+  const [activeThemeId, setActiveThemeId] = useState(() => loadFromStorage("wt_theme_id", "dark"))
+  const [customThemes, setCustomThemes] = useState(() => loadFromStorage("wt_custom_themes", DEFAULT_CUSTOM_THEMES))
   const [manualForm, setManualForm] = useState({
     type: "strength", exercise: "", set: "", reps: "", weight: "", unit: "lbs",
     durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles"
@@ -69,6 +127,29 @@ export default function App() {
   useEffect(() => { localStorage.setItem("wt_entries", JSON.stringify(entries)) }, [entries])
   useEffect(() => { localStorage.setItem("wt_sessions", JSON.stringify(sessions)) }, [sessions])
   useEffect(() => { localStorage.setItem("wt_exercises", JSON.stringify(exerciseHistory)) }, [exerciseHistory])
+  useEffect(() => { localStorage.setItem("wt_theme_id", JSON.stringify(activeThemeId)) }, [activeThemeId])
+  useEffect(() => { localStorage.setItem("wt_custom_themes", JSON.stringify(customThemes)) }, [customThemes])
+
+  // Apply saved theme on load
+  useEffect(() => {
+    const all = [DEFAULT_DARK, ...PREMADE_THEMES, ...customThemes]
+    const saved = all.find(t => t.id === activeThemeId)
+    if (saved) applyTheme(saved)
+  }, [activeThemeId, customThemes])
+
+  const handleApplyTheme = (theme) => {
+    applyTheme(theme)
+    setActiveThemeId(theme.id)
+  }
+
+  const updateCustomTheme = (idx, field, value) => {
+    setCustomThemes(prev => {
+      const updated = [...prev]
+      updated[idx] = { ...updated[idx], [field]: value }
+      if (activeThemeId === updated[idx].id) applyTheme(updated[idx])
+      return updated
+    })
+  }
 
   const normalizeExercise = (name) => toTitleCase(name.trim())
 
@@ -112,12 +193,7 @@ Voice input: "${text}"`
       const raw = data.content[0].text
       const clean = raw.replace(/```json|```/g, "").trim()
       const parsed = JSON.parse(clean)
-      const entry = {
-        ...parsed,
-        exercise: normalizeExercise(parsed.exercise),
-        date: today(),
-        id: Date.now()
-      }
+      const entry = { ...parsed, exercise: normalizeExercise(parsed.exercise), date: today(), id: Date.now() }
       addToHistory(entry.exercise)
       setEntries(prev => [...prev, entry])
       setStatus("Tap the mic and speak your set")
@@ -209,10 +285,7 @@ Voice input: "${text}"`
     }
     addToHistory(normalized)
     setEntries(prev => [...prev, entry])
-    setManualForm({
-      type: "strength", exercise: "", set: "", reps: "", weight: "", unit: "lbs",
-      durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles"
-    })
+    setManualForm({ type: "strength", exercise: "", set: "", reps: "", weight: "", unit: "lbs", durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles" })
     setShowManualAdd(false)
   }
 
@@ -235,9 +308,7 @@ Voice input: "${text}"`
       const dur = entry.durationSeconds != null ? formatSeconds(entry.durationSeconds) : ""
       return `${dur}${entry.distance ? ` · ${entry.distance} ${entry.distanceUnit}` : ""}`
     }
-    if (entry.type === "timed") {
-      return entry.durationSeconds != null ? formatSeconds(entry.durationSeconds) : ""
-    }
+    if (entry.type === "timed") return entry.durationSeconds != null ? formatSeconds(entry.durationSeconds) : ""
     return `Set ${entry.set} · ${entry.reps} reps${entry.weight > 0 ? ` · ${entry.weight} ${entry.unit}` : ""}`
   }
 
@@ -253,8 +324,7 @@ Voice input: "${text}"`
   const getProgressData = (exerciseName) => {
     return sessions
       .filter(s => s.entries.some(e => e.exercise === exerciseName))
-      .slice(0, 10)
-      .reverse()
+      .slice(0, 10).reverse()
       .map((session, idx, arr) => {
         const sets = session.entries.filter(e => e.exercise === exerciseName).sort((a, b) => (a.set || 0) - (b.set || 0))
         const prevSession = idx > 0 ? arr[idx - 1] : null
@@ -272,66 +342,56 @@ Voice input: "${text}"`
   }
 
   const renderProgressIndicators = (set, prev) => {
-    if (set.type === "strength") {
-      return (
-        <div className="progress-indicators">
-          <div className="progress-indicator-group">
-            <span className="indicator-label">reps</span>
-            {prev ? compareIndicator(set.reps, prev.reps, null) : <span className="indicator new">first</span>}
-          </div>
-          {set.weight > 0 && (
-            <div className="progress-indicator-group">
-              <span className="indicator-label">weight</span>
-              {prev ? compareIndicator(set.weight, prev.weight, null) : <span className="indicator new">first</span>}
-            </div>
-          )}
+    if (set.type === "strength") return (
+      <div className="progress-indicators">
+        <div className="progress-indicator-group">
+          <span className="indicator-label">reps</span>
+          {prev ? compareIndicator(set.reps, prev.reps, null) : <span className="indicator new">first</span>}
         </div>
-      )
-    }
-    if (set.type === "cardio") {
-      return (
-        <div className="progress-indicators">
+        {set.weight > 0 && (
           <div className="progress-indicator-group">
-            <span className="indicator-label">duration</span>
-            {prev ? compareIndicator(set.durationSeconds, prev.durationSeconds, formatSecondsDiff) : <span className="indicator new">first</span>}
+            <span className="indicator-label">weight</span>
+            {prev ? compareIndicator(set.weight, prev.weight, null) : <span className="indicator new">first</span>}
           </div>
-          {set.distance != null && (
-            <div className="progress-indicator-group">
-              <span className="indicator-label">distance</span>
-              {prev ? compareIndicator(set.distance, prev.distance, null) : <span className="indicator new">first</span>}
-            </div>
-          )}
+        )}
+      </div>
+    )
+    if (set.type === "cardio") return (
+      <div className="progress-indicators">
+        <div className="progress-indicator-group">
+          <span className="indicator-label">duration</span>
+          {prev ? compareIndicator(set.durationSeconds, prev.durationSeconds, formatSecondsDiff) : <span className="indicator new">first</span>}
         </div>
-      )
-    }
-    if (set.type === "timed") {
-      return (
-        <div className="progress-indicators">
+        {set.distance != null && (
           <div className="progress-indicator-group">
-            <span className="indicator-label">duration</span>
-            {prev ? compareIndicator(set.durationSeconds, prev.durationSeconds, formatSecondsDiff) : <span className="indicator new">first</span>}
+            <span className="indicator-label">distance</span>
+            {prev ? compareIndicator(set.distance, prev.distance, null) : <span className="indicator new">first</span>}
           </div>
+        )}
+      </div>
+    )
+    if (set.type === "timed") return (
+      <div className="progress-indicators">
+        <div className="progress-indicator-group">
+          <span className="indicator-label">duration</span>
+          {prev ? compareIndicator(set.durationSeconds, prev.durationSeconds, formatSecondsDiff) : <span className="indicator new">first</span>}
         </div>
-      )
-    }
+      </div>
+    )
     return null
   }
 
   const renderDurationInputs = (form, setForm) => (
     <div className="form-row">
       <span className="form-label">Duration</span>
-      <input className="form-input short" type="number" min="0"
-        value={form.durationMinutes}
+      <input className="form-input short" type="number" min="0" value={form.durationMinutes}
         onChange={e => setForm({ ...form, durationMinutes: e.target.value })}
-        onBlur={e => setForm({ ...form, durationMinutes: Math.max(0, Number(e.target.value)) })}
-        placeholder="0" />
-      <span style={{ color: "#555", fontSize: "12px" }}>min</span>
-      <input className="form-input short" type="number" min="0" max="59"
-        value={form.durationSeconds}
+        onBlur={e => setForm({ ...form, durationMinutes: Math.max(0, Number(e.target.value)) })} placeholder="0" />
+      <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>min</span>
+      <input className="form-input short" type="number" min="0" max="59" value={form.durationSeconds}
         onChange={e => setForm({ ...form, durationSeconds: e.target.value })}
-        onBlur={e => setForm({ ...form, durationSeconds: Math.min(59, Math.max(0, Number(e.target.value))) })}
-        placeholder="0" />
-      <span style={{ color: "#555", fontSize: "12px" }}>sec</span>
+        onBlur={e => setForm({ ...form, durationSeconds: Math.min(59, Math.max(0, Number(e.target.value))) })} placeholder="0" />
+      <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>sec</span>
     </div>
   )
 
@@ -455,13 +515,11 @@ Voice input: "${text}"`
       </div>
       {expandedSession === session.id && (
         <div className="session-detail">
-          {Object.entries(
-            session.entries.reduce((acc, e) => {
-              if (!acc[e.exercise]) acc[e.exercise] = []
-              acc[e.exercise].push(e)
-              return acc
-            }, {})
-          ).map(([exName, exSets]) => (
+          {Object.entries(session.entries.reduce((acc, e) => {
+            if (!acc[e.exercise]) acc[e.exercise] = []
+            acc[e.exercise].push(e)
+            return acc
+          }, {})).map(([exName, exSets]) => (
             <div className="session-exercise-row" key={exName}>
               <div className="session-exercise-name">{exName}</div>
               {[...exSets].sort((a, b) => (a.set || 0) - (b.set || 0)).map(s => (
@@ -476,13 +534,23 @@ Voice input: "${text}"`
 
   const recentSessions = sessions.slice(0, RECENT_SHOWN)
   const olderSessions = sessions.slice(RECENT_SHOWN)
-
   const progressData = selectedExercise ? getProgressData(selectedExercise) : []
   const recentProgress = progressData.slice(-RECENT_SHOWN)
   const olderProgress = progressData.slice(0, progressData.length - RECENT_SHOWN)
 
+  const navigateTo = (newTab) => { setTab(newTab); setShowDrawer(false) }
+
   return (
     <div className="app">
+
+      {/* ── TOP BAR ── */}
+      <div className="top-bar">
+        <button className="hamburger-btn" onClick={() => setShowDrawer(true)}>
+          <div className="hamburger-line" />
+          <div className="hamburger-line" />
+          <div className="hamburger-line" />
+        </button>
+      </div>
 
       {/* ── TODAY ── */}
       {tab === "today" && (
@@ -491,20 +559,19 @@ Voice input: "${text}"`
           <div className="page-subtitle">{today()}</div>
           <div className="controls">
             <button className={`mic-btn ${listening ? "listening" : ""}`} onClick={listening ? stopListening : startListening}>
-              {listening ? "⏹ Stop" : "🎤 Log Set"}
+              {listening ? "Stop" : "Add by Speech"}
             </button>
             <button className="manual-btn" disabled={listening} onClick={() => { if (!listening) { showManualAdd ? setShowManualAdd(false) : openManualAdd() } }}>
-              ✏️ Add Manually
+              Add Manually
             </button>
           </div>
           <div className="status-text">{status}</div>
           {transcript && <div className={`transcript-text ${transcriptFading ? "transcript-fade" : ""}`}>"{transcript}"</div>}
           {showManualAdd && renderManualForm()}
-
           <hr className="section-label-divider" />
-          <div className="section-label">Current Exercise</div>
+          <div className="section-label">By Exercise</div>
           {Object.keys(groupedEntries).length === 0
-            ? <div className="empty-state"><div className="empty-state-icon">🎤</div>Log your first set to get started</div>
+            ? <div className="empty-state">Log your first set to get started</div>
             : Object.entries(groupedEntries).map(([exercise, sets]) => (
                 <div className="exercise-card" key={exercise}>
                   <div className="exercise-card-header">
@@ -515,9 +582,7 @@ Voice input: "${text}"`
                     {[...sets].sort((a, b) => (a.set || 0) - (b.set || 0)).map(entry => (
                       <div className="set-row" key={entry.id}>
                         {editingId === entry.id ? renderEditForm(entry) : <>
-                          <div>
-                            <div className="set-detail">{renderEntryDisplay(entry)}</div>
-                          </div>
+                          <div><div className="set-detail">{renderEntryDisplay(entry)}</div></div>
                           <div className="entry-actions">
                             <button className="action-btn" onClick={() => startEdit(entry)}>Edit</button>
                             <button className="action-btn delete" onClick={() => deleteEntry(entry.id)}>Delete</button>
@@ -529,9 +594,11 @@ Voice input: "${text}"`
                 </div>
               ))
           }
-          <button className="btn-finish" disabled={entries.length === 0} onClick={() => setShowFinishModal(true)}>
-            Finish Workout
-          </button>
+          {entries.length > 0 && (
+            <button className="btn-finish" onClick={() => setShowFinishModal(true)}>
+              Finish Workout
+            </button>
+          )}
         </div>
       )}
 
@@ -541,7 +608,7 @@ Voice input: "${text}"`
           <div className="page-title">Session Log</div>
           <div className="page-subtitle">Everything logged today</div>
           {entries.length === 0
-            ? <div className="empty-state"><div className="empty-state-icon">📝</div>Nothing logged yet today</div>
+            ? <div className="empty-state">Nothing logged yet today</div>
             : <div className="entry-list">
                 {entries.map(entry => (
                   <div className="entry-row" key={entry.id}>
@@ -568,21 +635,15 @@ Voice input: "${text}"`
           <div className="page-title">History</div>
           <div className="page-subtitle">Your past sessions</div>
           {sessions.length === 0
-            ? <div className="empty-state"><div className="empty-state-icon">📋</div>No sessions saved yet.<br />Finish a workout to see it here.</div>
+            ? <div className="empty-state">No sessions saved yet.<br />Finish a workout to see it here.</div>
             : <div style={{ width: "100%" }}>
                 {recentSessions.map(renderSessionCard)}
-                {olderSessions.length > 0 && (
-                  <>
-                    <button className="collapse-toggle" onClick={() => setShowOldSessions(p => !p)}>
-                      {showOldSessions ? "▲ Hide older sessions" : `▼ Show ${olderSessions.length} older session${olderSessions.length > 1 ? "s" : ""}`}
-                    </button>
-                    {showOldSessions && (
-                      <div className="collapse-section">
-                        {olderSessions.map(renderSessionCard)}
-                      </div>
-                    )}
-                  </>
-                )}
+                {olderSessions.length > 0 && <>
+                  <button className="collapse-toggle" onClick={() => setShowOldSessions(p => !p)}>
+                    {showOldSessions ? "▲ Hide older sessions" : `▼ Show ${olderSessions.length} older session${olderSessions.length > 1 ? "s" : ""}`}
+                  </button>
+                  {showOldSessions && <div className="collapse-section">{olderSessions.map(renderSessionCard)}</div>}
+                </>}
               </div>
           }
         </div>
@@ -594,48 +655,41 @@ Voice input: "${text}"`
           <div className="page-title">Progress</div>
           <div className="page-subtitle">Track improvement over time</div>
           {allExercises.length === 0
-            ? <div className="empty-state"><div className="empty-state-icon">📈</div>Complete a few sessions<br />to see your progress here.</div>
+            ? <div className="empty-state">Complete a few sessions<br />to see your progress here.</div>
             : <>
                 <div className="section-label">Pick an exercise</div>
                 <div style={{ display: "flex", justifyContent: "center", marginBottom: "20px" }}>
-                  <select
-                    className="form-select"
-                    value={selectedExercise || ""}
+                  <select className="form-select" value={selectedExercise || ""}
                     onChange={e => { setSelectedExercise(e.target.value || null); setShowOldProgress(false) }}
-                    style={{ width: "100%", padding: "10px 12px", fontSize: "14px" }}
-                  >
+                    style={{ width: "100%", padding: "10px 12px", fontSize: "14px" }}>
                     <option value="">Select an exercise...</option>
-                    {allExercises.map(ex => (
-                      <option key={ex} value={ex}>{ex}</option>
-                    ))}
+                    {allExercises.map(ex => <option key={ex} value={ex}>{ex}</option>)}
                   </select>
                 </div>
                 {selectedExercise && <>
-                  {olderProgress.length > 0 && (
-                    <>
-                      <button className="collapse-toggle" onClick={() => setShowOldProgress(p => !p)}>
-                        {showOldProgress ? "▲ Hide older sessions" : `▼ Show ${olderProgress.length} older session${olderProgress.length > 1 ? "s" : ""}`}
-                      </button>
-                      {showOldProgress && (
-                        <div className="collapse-section">
-                          {olderProgress.map(({ session, sets, prevSets, isFirst }) => (
-                            <div className="progress-session" key={session.id}>
-                              <div className="progress-session-title">{session.name} · {session.date}</div>
-                              {sets.map((set, setIdx) => {
-                                const prev = isFirst ? null : prevSets[setIdx]
-                                return (
-                                  <div className="progress-set-row" key={set.id} style={{ animationDelay: `${setIdx * 0.05}s` }}>
-                                    <div className="progress-set-label">{renderEntryDisplay(set)}</div>
-                                    {renderProgressIndicators(set, prev)}
-                                  </div>
-                                )
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
+                  {olderProgress.length > 0 && <>
+                    <button className="collapse-toggle" onClick={() => setShowOldProgress(p => !p)}>
+                      {showOldProgress ? "▲ Hide older sessions" : `▼ Show ${olderProgress.length} older session${olderProgress.length > 1 ? "s" : ""}`}
+                    </button>
+                    {showOldProgress && (
+                      <div className="collapse-section">
+                        {olderProgress.map(({ session, sets, prevSets, isFirst }) => (
+                          <div className="progress-session" key={session.id}>
+                            <div className="progress-session-title">{session.name} · {session.date}</div>
+                            {sets.map((set, setIdx) => {
+                              const prev = isFirst ? null : prevSets[setIdx]
+                              return (
+                                <div className="progress-set-row" key={set.id} style={{ animationDelay: `${setIdx * 0.05}s` }}>
+                                  <div className="progress-set-label">{renderEntryDisplay(set)}</div>
+                                  {renderProgressIndicators(set, prev)}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>}
                   {recentProgress.map(({ session, sets, prevSets, isFirst }) => (
                     <div className="progress-session" key={session.id}>
                       <div className="progress-session-title">{session.name} · {session.date}</div>
@@ -675,21 +729,96 @@ Voice input: "${text}"`
         </div>
       )}
 
-      {/* ── BOTTOM NAV ── */}
-      <nav className="bottom-nav">
-        <button className={`nav-btn ${tab === "today" ? "active" : ""}`} onClick={() => setTab("today")}>
-          <span className="nav-icon">💪</span>Today
-        </button>
-        <button className={`nav-btn ${tab === "log" ? "active" : ""}`} onClick={() => setTab("log")}>
-          <span className="nav-icon">📝</span>Log
-        </button>
-        <button className={`nav-btn ${tab === "history" ? "active" : ""}`} onClick={() => setTab("history")}>
-          <span className="nav-icon">📋</span>History
-        </button>
-        <button className={`nav-btn ${tab === "progress" ? "active" : ""}`} onClick={() => setTab("progress")}>
-          <span className="nav-icon">📈</span>Progress
-        </button>
-      </nav>
+      {/* ── DRAWER ── */}
+      {showDrawer && (
+        <>
+          <div className="drawer-overlay" onClick={() => setShowDrawer(false)} />
+          <div className="drawer">
+            <div className="drawer-header">
+              <div className="drawer-title">Menu</div>
+              <button className="drawer-close" onClick={() => setShowDrawer(false)}>✕</button>
+            </div>
+
+            {/* Navigation */}
+            <div className="drawer-section">
+              <div className="drawer-section-title">Navigate</div>
+              {[
+                { id: "today", label: "Today" },
+                { id: "log", label: "Session Log" },
+                { id: "history", label: "History" },
+                { id: "progress", label: "Progress" },
+              ].map(item => (
+                <button key={item.id} className={`drawer-nav-btn ${tab === item.id ? "active" : ""}`} onClick={() => navigateTo(item.id)}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Premade Themes */}
+            <div className="drawer-section">
+              <div className="drawer-section-title">Themes</div>
+              <div className="theme-grid">
+                {/* Default Dark */}
+                <div className={`theme-swatch ${activeThemeId === "dark" ? "active" : ""}`} onClick={() => handleApplyTheme(DEFAULT_DARK)}>
+                  <div className="swatch-preview">
+                    <div className="swatch-60" style={{ background: DEFAULT_DARK.bg }} />
+                    <div className="swatch-30" style={{ background: DEFAULT_DARK.surface }} />
+                    <div className="swatch-10" style={{ background: DEFAULT_DARK.accent }} />
+                  </div>
+                  <div className="swatch-label">Dark</div>
+                </div>
+                {PREMADE_THEMES.map(theme => (
+                  <div key={theme.id} className={`theme-swatch ${activeThemeId === theme.id ? "active" : ""}`} onClick={() => handleApplyTheme(theme)}>
+                    <div className="swatch-preview">
+                      <div className="swatch-60" style={{ background: theme.bg }} />
+                      <div className="swatch-30" style={{ background: theme.surface }} />
+                      <div className="swatch-10" style={{ background: theme.accent }} />
+                    </div>
+                    <div className="swatch-label">{theme.name}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Custom Themes */}
+            <div className="drawer-section">
+              <div className="drawer-section-title">Custom Themes</div>
+              {customThemes.map((theme, idx) => (
+                <div key={theme.id} className="custom-theme-slot">
+                  <div className="custom-theme-header">
+                    <input
+                      className="custom-theme-name-input"
+                      value={theme.name}
+                      onChange={e => updateCustomTheme(idx, "name", e.target.value)}
+                      placeholder="Theme name" />
+                  </div>
+                  {[
+                    { field: "bg", label: "60%" },
+                    { field: "surface", label: "30%" },
+                    { field: "accent", label: "10%" },
+                  ].map(({ field, label }) => (
+                    <div key={field} className="custom-color-row">
+                      <span className="custom-color-label">{label}</span>
+                      <div className="color-picker-wrapper">
+                        <input type="color" value={theme[field]}
+                          onChange={e => updateCustomTheme(idx, field, e.target.value)} />
+                      </div>
+                      <input className="color-hex-input" value={theme[field]}
+                        onChange={e => { if (/^#[0-9A-Fa-f]{0,6}$/.test(e.target.value)) updateCustomTheme(idx, field, e.target.value) }}
+                        placeholder="#000000" />
+                    </div>
+                  ))}
+                  <button
+                    className={`btn-apply-theme ${activeThemeId === theme.id ? "active-theme" : ""}`}
+                    onClick={() => handleApplyTheme(theme)}>
+                    {activeThemeId === theme.id ? "✓ Applied" : "Apply Theme"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }
