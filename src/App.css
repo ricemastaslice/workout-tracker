@@ -813,7 +813,7 @@ body {
 }
 
 .session-exercise-name { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
-.session-set-line { font-size: 13px; color: var(--text-secondary); padding-left: 10px; font-variant-numeric: tabular-nums; }
+.session-set-line { font-size: 13px; color: var(--text-on-surface-secondary); padding-left: 10px; font-variant-numeric: tabular-nums; }
 
 /* ── Progress ── */
 .progress-session { margin-bottom: 20px; animation: fadeSlideIn 0.25s ease forwards; }
@@ -967,5 +967,37 @@ body {
 .workout-timer {
   display: flex;
   justify-content: center;
-  margin-bottom: 18px;
+  margin-bottom: 20px 0 24px;
+}
+
+/* ── Rolling Odometer Digits ── */
+.odometer-value {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.odometer-digit-slot {
+  height: 1em;
+  overflow: hidden;
+  display: inline-block;
+  position: relative;
+}
+
+.odometer-digit-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.odometer-digit-strip span {
+  height: 1em;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.odometer-static-char {
+  display: inline-block;
 }
