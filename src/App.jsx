@@ -829,7 +829,7 @@ Voice input: "${text}"`
             </div>
           </div>
           <div className="form-row" style={{ marginTop: "20px" }}>
-            <span className="form-label" style={{ textTransform: "capitalize" }}>Enter {converterInputUnit}</span>
+            <span className="form-label" style={{ textTransform: "capitalize", color: "var(--text-secondary)" }}>Enter {converterInputUnit}</span>
             <input className="form-input" type="number" value={converterValue} onChange={e => setConverterValue(e.target.value)} placeholder="0" />
           </div>
         </div>
