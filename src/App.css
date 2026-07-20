@@ -707,7 +707,7 @@ body {
 .suggestion-item {
   padding: 8px 10px;
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--text-on-surface);
   cursor: pointer;
   transition: background 0.1s ease;
 }
@@ -902,3 +902,70 @@ body {
 
 .collapse-toggle:hover { border-color: var(--accent); color: var(--accent); }
 .collapse-section { animation: expandDown 0.2s ease forwards; }
+
+/* ── Odometer / Animated Numbers ── */
+.odometer-number {
+  font-size: 48px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  letter-spacing: 1px;
+  animation: odometerPop 0.25s ease;
+}
+
+@keyframes odometerPop {
+  from { opacity: 0.4; transform: scale(0.94); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* ── Converter ── */
+.converter-display {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  margin: 12px 0 30px;
+}
+
+.converter-unit-label {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.converter-unit-group { margin-bottom: 16px; }
+
+.converter-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.converter-btn-row { display: flex; gap: 8px; }
+
+.converter-unit-btn {
+  flex: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px;
+  cursor: pointer;
+  font-family: 'Inter', sans-serif;
+  transition: all 0.15s ease;
+}
+
+.converter-unit-btn:hover { border-color: var(--accent); color: var(--accent); }
+.converter-unit-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ── Workout Timer ── */
+.workout-timer {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 18px;
+}

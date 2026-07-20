@@ -37,6 +37,71 @@ const formatSecondsDiff = (diffSecs) => {
   return `${s} sec`
 }
 
+const formatDurationFull = (totalSecs) => {
+  const m = Math.floor(totalSecs / 60)
+  const s = totalSecs % 60
+  return `${m} min ${s} sec`
+}
+
+const convertValue = (val, fromUnit) => {
+  const n = parseFloat(val)
+  if (isNaN(n)) return 0
+  switch (fromUnit) {
+    case "lbs": return n * 0.453592
+    case "kg": return n / 0.453592
+    case "miles": return n * 1.60934
+    case "km": return n / 1.60934
+    default: return 0
+  }
+}
+
+const PAIR_UNIT = { lbs: "kg", kg: "lbs", miles: "km", km: "miles" }
+
+function OdometerDigit({ digit, digitHeight }) {
+  const d = Number(digit)
+  return (
+    <span style={{ height: `${digitHeight}px`, overflow: "hidden", display: "inline-block", position: "relative" }}>
+      <span style={{
+        display: "flex",
+        flexDirection: "column",
+        transform: `translateY(-${d * digitHeight}px)`,
+        transition: "transform 1s cubic-bezier(0.22, 1, 0.36, 1)"
+      }}>
+        {[0,1,2,3,4,5,6,7,8,9].map(n => (
+          <span key={n} style={{ height: `${digitHeight}px`, lineHeight: `${digitHeight}px`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {n}
+          </span>
+        ))}
+      </span>
+    </span>
+  )
+}
+
+function OdometerValue({ text, fontSize = 48 }) {
+  const digitHeight = Math.round(fontSize * 1.15)
+  const chars = text.split("")
+  const reversedIndex = chars.map((_, i) => chars.length - 1 - i)
+  return (
+    <div style={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontSize: `${fontSize}px`,
+      fontWeight: 700,
+      fontVariantNumeric: "tabular-nums",
+      color: "var(--accent)",
+      letterSpacing: "1px",
+      height: `${digitHeight}px`
+    }}>
+      {chars.map((char, i) =>
+        /[0-9]/.test(char)
+          ? <OdometerDigit key={`d-${reversedIndex[i]}`} digit={char} digitHeight={digitHeight} />
+          : <span key={`s-${i}-${char}`} style={{ display: "inline-block" }}>{char}</span>
+      )}
+    </div>
+  )
+}
+
 const RECENT_SHOWN = 3
 
 const PREMADE_THEMES = [
@@ -96,6 +161,10 @@ const DEFAULT_CUSTOM_THEMES = [
 ]
 
 export default function App() {
+  const [converterInputUnit, setConverterInputUnit] = useState("lbs")
+  const [converterValue, setConverterValue] = useState("")
+  const [sessionStartTime, setSessionStartTime] = useState(() => loadFromStorage("wt_session_start", null))
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [tab, setTab] = useState("today")
   const [entries, setEntries] = useState(() => loadFromStorage("wt_entries", []))
   const [sessions, setSessions] = useState(() => loadFromStorage("wt_sessions", []))
@@ -129,6 +198,18 @@ export default function App() {
   useEffect(() => { localStorage.setItem("wt_exercises", JSON.stringify(exerciseHistory)) }, [exerciseHistory])
   useEffect(() => { localStorage.setItem("wt_theme_id", JSON.stringify(activeThemeId)) }, [activeThemeId])
   useEffect(() => { localStorage.setItem("wt_custom_themes", JSON.stringify(customThemes)) }, [customThemes])
+  useEffect(() => { localStorage.setItem("wt_session_start", JSON.stringify(sessionStartTime)) }, [sessionStartTime])
+
+  useEffect(() => {
+  if (!sessionStartTime) {
+    const timeout = setTimeout(() => setElapsedSeconds(0), 0)
+    return () => clearTimeout(timeout)
+  }
+  const update = () => setElapsedSeconds(Math.floor((Date.now() - sessionStartTime) / 1000))
+  const timeout = setTimeout(update, 0)
+  const interval = setInterval(update, 1000)
+  return () => { clearTimeout(timeout); clearInterval(interval) }
+}, [sessionStartTime])
 
   // Apply saved theme on load
   useEffect(() => {
@@ -196,6 +277,7 @@ Voice input: "${text}"`
       const entry = { ...parsed, exercise: normalizeExercise(parsed.exercise), date: today(), id: Date.now() }
       addToHistory(entry.exercise)
       setEntries(prev => [...prev, entry])
+      setSessionStartTime(prev => prev ?? Date.now())
       setStatus("Tap the mic and speak your set")
     } catch {
       setStatus("Could not parse. Try again.")
@@ -285,19 +367,22 @@ Voice input: "${text}"`
     }
     addToHistory(normalized)
     setEntries(prev => [...prev, entry])
+    setSessionStartTime(prev => prev ?? Date.now())
     setManualForm({ type: "strength", exercise: "", set: "", reps: "", weight: "", unit: "lbs", durationMinutes: "", durationSeconds: "", distance: "", distanceUnit: "miles" })
     setShowManualAdd(false)
   }
 
   const finishSession = () => {
-    if (!sessionName.trim() || entries.length === 0) return
-    const session = { id: Date.now(), name: sessionName.trim(), date: today(), entries: [...entries] }
-    setSessions(prev => [session, ...prev])
-    setEntries([])
-    setSessionName("")
-    setShowFinishModal(false)
-    setTab("history")
-  }
+  if (!sessionName.trim() || entries.length === 0) return
+  const workoutDurationSeconds = sessionStartTime ? Math.floor((Date.now() - sessionStartTime) / 1000) : 0
+  const session = { id: Date.now(), name: sessionName.trim(), date: today(), entries: [...entries], workoutDurationSeconds }
+  setSessions(prev => [session, ...prev])
+  setEntries([])
+  setSessionName("")
+  setSessionStartTime(null)
+  setShowFinishModal(false)
+  setTab("history")
+}
 
   const filteredSuggestions = exerciseHistory.filter(e =>
     e.toLowerCase().includes(manualForm.exercise.toLowerCase()) && manualForm.exercise.length > 0
@@ -509,7 +594,10 @@ Voice input: "${text}"`
           <div className="session-date">{session.date}</div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <div className="session-meta">{session.entries.length} sets</div>
+          <div className="session-meta">
+            {session.entries.length} sets
+            {session.workoutDurationSeconds != null && <><br />{formatDurationFull(session.workoutDurationSeconds)}</>}
+          </div>
           <div className={`session-expand-icon ${expandedSession === session.id ? "open" : ""}`}>▼</div>
         </div>
       </div>
@@ -569,6 +657,14 @@ Voice input: "${text}"`
           {transcript && <div className={`transcript-text ${transcriptFading ? "transcript-fade" : ""}`}>"{transcript}"</div>}
           {showManualAdd && renderManualForm()}
           <hr className="section-label-divider" />
+          {entries.length > 0 && (
+            <div className="workout-timer">
+              <OdometerValue
+                text={`${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`}
+                fontSize={40}
+              />
+            </div>
+          )}
           <div className="section-label">By Exercise</div>
           {Object.keys(groupedEntries).length === 0
             ? <div className="empty-state">Log your first set to get started</div>
@@ -710,6 +806,35 @@ Voice input: "${text}"`
         </div>
       )}
 
+      {tab === "convert" && (
+        <div className="page" key="convert">
+          <div className="page-title">Convert</div>
+          <div className="page-subtitle">Quick unit conversion</div>
+          <div className="converter-display">
+            <OdometerValue text={convertValue(converterValue, converterInputUnit).toFixed(2)} fontSize={48} />
+            <span className="converter-unit-label">{PAIR_UNIT[converterInputUnit]}</span>
+          </div>
+          <div className="converter-unit-group">
+            <div className="converter-group-label">Weight</div>
+            <div className="converter-btn-row">
+              <button className={`converter-unit-btn ${converterInputUnit === "lbs" ? "active" : ""}`} onClick={() => { setConverterInputUnit("lbs"); setConverterValue("") }}>Lbs</button>
+              <button className={`converter-unit-btn ${converterInputUnit === "kg" ? "active" : ""}`} onClick={() => { setConverterInputUnit("kg"); setConverterValue("") }}>Kg</button>
+            </div>
+          </div>
+          <div className="converter-unit-group">
+            <div className="converter-group-label">Distance</div>
+            <div className="converter-btn-row">
+              <button className={`converter-unit-btn ${converterInputUnit === "miles" ? "active" : ""}`} onClick={() => { setConverterInputUnit("miles"); setConverterValue("") }}>Miles</button>
+              <button className={`converter-unit-btn ${converterInputUnit === "km" ? "active" : ""}`} onClick={() => { setConverterInputUnit("km"); setConverterValue("") }}>Km</button>
+            </div>
+          </div>
+          <div className="form-row" style={{ marginTop: "20px" }}>
+            <span className="form-label" style={{ textTransform: "capitalize" }}>Enter {converterInputUnit}</span>
+            <input className="form-input" type="number" value={converterValue} onChange={e => setConverterValue(e.target.value)} placeholder="0" />
+          </div>
+        </div>
+      )}
+
       {/* ── FINISH MODAL ── */}
       {showFinishModal && (
         <div className="modal-overlay" onClick={(e) => { if (e.target.className === "modal-overlay") setShowFinishModal(false) }}>
@@ -747,6 +872,7 @@ Voice input: "${text}"`
                 { id: "log", label: "Session Log" },
                 { id: "history", label: "History" },
                 { id: "progress", label: "Progress" },
+                { id: "convert", label: "Convert" },
               ].map(item => (
                 <button key={item.id} className={`drawer-nav-btn ${tab === item.id ? "active" : ""}`} onClick={() => navigateTo(item.id)}>
                   {item.label}
